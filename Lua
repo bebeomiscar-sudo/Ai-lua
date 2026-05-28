@@ -1,0 +1,739 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+if getgenv().meoww_loaded then return end
+getgenv().meoww_loaded = true
+
+-- // Core Analytics Bypass
+task.spawn(function()
+    local success, gc = pcall(getgc)
+    if success then
+        local count = 0
+        for i = 1, #gc do
+            local v = gc[i]
+            if typeof(v) == 'function' then
+                local info = debug.info(v, 's')
+                if info and string.find(info, 'AnalyticsPipelineController') then 
+                    pcall(hookfunction, v, function() return end) 
+                end
+            end
+            count = count + 1
+            if count >= 10000 then count = 0 task.wait() end
+        end
+    end
+end)
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local workspace = game:GetService("Workspace")
+local localplayer = Players.LocalPlayer
+
+getgenv().config = {
+    nc = false, ar = false, orbit = false, vh_e = false,
+    antiAimEnabled = false, pitchAngle = 0, yawAngle = 0, spinEnabled = false,
+    auto_pickup = false, sling = false, ProjectileBypass = false, AntiEnemy = false,
+    running = false, evasionEnabled = false, blinkEnabled = false, ghostEnabled = false,
+    currentDistance = 500, teleportInterval = 0.035, jitterStrength = 14,
+    evasionIntensity = 3.0, blinkRadius = 80, blinkRate = 60, ghostDistance = 150,
+    closestEnabled = false, enemyPositionMode = "behind", enemyTeleportDistance = 10,
+    safeZoneEnabled = false, safeZoneY = -10, autocollectEnabled = false, autocollectRadius = 60,
+    returnHomeEnabled = false, homeReturnDelay = 3.0, teleportPositions = {}, teleportIndex = 1, teleportDelay = 1.5,
+    riotShieldEnabled = false, slingRage = false, antiReload = false, voidSpam = false,
+    riotDistance = 300, riotXJitter = 30, riotYJitter = 8, spinSpeed = 720
+}
+
+getgenv().character = nil
+getgenv().hrp = nil
+getgenv().SAFE_FLOOR = 2
+getgenv().AllConnections = {}
+local trackedProjectiles = {}
+local voidTargetCFrame = CFrame.new(9000, 9000, 9000)
+
+local function getHrp()
+    local char = localplayer.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+-- // Clean UI Alerts
+local NotifyGui = Instance.new("ScreenGui")
+NotifyGui.Name = "MeowwAlerts"
+NotifyGui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+getgenv().showNotification = function(title, text)
+    local frame = Instance.new("Frame", NotifyGui)
+    frame.Size = UDim2.fromOffset(260, 50)
+    frame.Position = UDim2.new(0.5, -130, 0, -60)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+    frame.BorderSizePixel = 0
+    
+    local stroke = Instance.new("UIStroke", frame)
+    stroke.Color = Color3.fromRGB(189, 172, 255)
+    stroke.Thickness = 1
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 4)
+    
+    local tLbl = Instance.new("TextLabel", frame)
+    tLbl.Size = UDim2.new(1, 0, 0, 22)
+    tLbl.Text = " " .. title:upper()
+    tLbl.TextColor3 = Color3.fromRGB(189, 172, 255)
+    tLbl.Font = Enum.Font.Code
+    tLbl.TextSize = 12
+    tLbl.TextXAlignment = "Left"
+    tLbl.BackgroundTransparency = 1
+    
+    local bLbl = Instance.new("TextLabel", frame)
+    bLbl.Size = UDim2.new(1, -10, 0, 24)
+    bLbl.Position = UDim2.new(0, 5, 0, 20)
+    bLbl.Text = text
+    bLbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+    bLbl.Font = Enum.Font.Code
+    bLbl.TextSize = 11
+    bLbl.TextWrapped = true
+    bLbl.TextXAlignment = "Left"
+    bLbl.BackgroundTransparency = 1
+
+    TweenService:Create(frame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = UDim2.new(0.5, -130, 0, 25)}):Play()
+    task.delay(3.2, function()
+        local tw = TweenService:Create(frame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = UDim2.new(0.5, -130, 0, -60)})
+        tw:Play()
+        tw.Completed:Connect(function() frame:Destroy() end)
+    end)
+end
+
+local oldFireServer
+oldFireServer = hookfunction(Instance.new("RemoteEvent").FireServer, newcclosure(function(self, ...)
+    if not checkcaller() then
+        local remoteName = self.Name:lower()
+        local playerName = localplayer.Name
+        local args = {...}
+        local argStr = ""
+        for _, v in pairs(args) do argStr = argStr .. tostring(v):lower() .. " " end
+        if config.ProjectileBypass and (remoteName:find("dagger") or remoteName:find("knife") or remoteName:find("throw") or remoteName:find("blade")) then
+            if argStr:find(playerName:lower()) or argStr:find("owner") then return oldFireServer(self, ...) else return end
+        end
+    end
+    return oldFireServer(self, ...)
+end))
+local function updateChar(c)
+    character = c
+    hrp = c and c:WaitForChild("HumanoidRootPart", 5) or nil
+    if config.voidSpam then
+        task.spawn(function()
+            task.wait(0.5)
+            local currentHrp = getHrp()
+            if currentHrp and config.voidSpam then
+                currentHrp.CFrame = CFrame.new(0, 2147483647, 0)
+            end
+        end)
+    end
+end
+if localplayer.Character then updateChar(localplayer.Character) end
+localplayer.CharacterAdded:Connect(updateChar)
+localplayer.CharacterRemoving:Connect(function() updateChar(nil) end)
+
+-- // Void Spam Handlers
+local voidSpamConnection = nil
+local voidSpamLastPos = nil
+local voidSpamFlip = true
+
+getgenv().startVoidSpam = function()
+    if voidSpamConnection then voidSpamConnection:Disconnect() end
+    local currentHrp = getHrp()
+    if currentHrp then voidSpamLastPos = currentHrp.CFrame end
+    
+    voidSpamConnection = RunService.Heartbeat:Connect(function()
+        local targetHrp = getHrp()
+        if not config.voidSpam or not targetHrp then return end
+        
+        local minV = 10000000000
+        local maxV = 100000000000
+        local randX = math.random(minV, maxV)
+        local randY = math.random(minV, maxV)
+        local randZ = math.random(minV, maxV)
+
+        if not voidSpamFlip then
+            randX = -randX
+            randY = -randY
+            randZ = -randZ
+        end
+        voidSpamFlip = not voidSpamFlip
+
+        targetHrp.CFrame = CFrame.new(randX, randY, randZ)
+        targetHrp.AssemblyLinearVelocity = Vector3.zero
+        targetHrp.AssemblyAngularVelocity = Vector3.zero
+    end)
+    table.insert(AllConnections, voidSpamConnection)
+end
+
+getgenv().stopVoidSpam = function()
+    if voidSpamConnection then 
+        voidSpamConnection:Disconnect()
+        voidSpamConnection = nil 
+    end
+    local currentHrp = getHrp()
+    if currentHrp then 
+        currentHrp.AssemblyLinearVelocity = Vector3.zero
+        currentHrp.AssemblyAngularVelocity = Vector3.zero
+        if voidSpamLastPos then 
+            currentHrp.CFrame = voidSpamLastPos 
+        else
+            currentHrp.CFrame = CFrame.new(0, 10, 0)
+        end
+    end
+    voidSpamLastPos = nil
+end
+
+-- // Void Hide Handlers
+local voidHideLastPos = nil
+
+getgenv().startVoidHide = function()
+    local currentHrp = getHrp()
+    if currentHrp and not voidHideLastPos then 
+        voidHideLastPos = currentHrp.CFrame 
+    end
+    config.vh_e = true
+    showNotification("Void Hide", "Enabled")
+end
+
+getgenv().stopVoidHide = function()
+    config.vh_e = false
+    task.wait(0.02)
+    local currentHrp = getHrp()
+    if currentHrp then 
+        currentHrp.AssemblyLinearVelocity = Vector3.zero
+        currentHrp.AssemblyAngularVelocity = Vector3.zero
+        if voidHideLastPos then 
+            currentHrp.CFrame = voidHideLastPos 
+        else
+            currentHrp.CFrame = CFrame.new(0, 10, 0)
+        end
+    end
+    voidHideLastPos = nil
+    showNotification("Void Hide", "Disabled")
+end
+
+-- // Riot Abuser State Handlers
+local riotRunning = false
+local riotConnection = nil
+local riotOriginalCFrame = nil
+
+getgenv().startRiot = function()
+    if riotConnection then riotConnection:Disconnect() end
+    local currentHrp = getHrp()
+    if currentHrp then riotOriginalCFrame = currentHrp.CFrame end
+    
+    local t0 = tick()
+    local seed = math.random(1000, 9999)
+    riotRunning = true
+
+    riotConnection = RunService.Heartbeat:Connect(function(dt)
+        local targetHrp = getHrp()
+        if not riotRunning or not targetHrp then return end
+        local t = tick() - t0
+
+        local yaw = math.rad(config.spinSpeed * dt)
+        local pitch = math.rad(config.spinSpeed * 0.37 * dt * math.sin(t * 3.1))
+        local roll = math.rad(config.spinSpeed * 0.19 * dt * math.cos(t * 5.7 + seed))
+        local spinCF = targetHrp.CFrame * CFrame.Angles(pitch, yaw, roll)
+
+        local spread = config.riotDistance / 300
+        local jX = (math.random() - 0.5) * config.riotXJitter * spread * 2 + math.noise(t * 9, seed, 0) * config.riotXJitter * spread
+        local jY = (math.random() - 0.5) * config.riotYJitter * spread + math.noise(0, t * 9, seed) * config.riotYJitter * spread * 0.3
+        local jZ = (math.random() - 0.5) * config.riotXJitter * spread * 2 + math.noise(0, 0, t * 9 + seed) * config.riotXJitter * spread
+
+        local newY = math.max(spinCF.Position.Y + jY, getgenv().SAFE_FLOOR)
+        targetHrp.CFrame = spinCF + Vector3.new(jX, newY - spinCF.Position.Y, jZ)
+    end)
+    table.insert(AllConnections, riotConnection)
+end
+
+getgenv().stopRiot = function()
+    riotRunning = false
+    if riotConnection then 
+        riotConnection:Disconnect()
+        riotConnection = nil 
+    end
+    local currentHrp = getHrp()
+    if currentHrp and riotOriginalCFrame then 
+        currentHrp.CFrame = riotOriginalCFrame 
+    end
+    riotOriginalCFrame = nil
+end
+-- // Projectile Listeners
+local projectileAdded = workspace.ChildAdded:Connect(function(obj)
+    if not obj:IsA("BasePart") then return end
+    if obj.Name == "CoreProjectile" then
+        trackedProjectiles[obj] = true
+    elseif obj.Name == "Part" then
+        task.defer(function()
+            if obj and obj.Parent and obj.AssemblyLinearVelocity.Magnitude > 50 then 
+                trackedProjectiles[obj] = true 
+            end
+        end)
+    end
+end)
+table.insert(AllConnections, projectileAdded)
+
+local projectileRemoved = workspace.ChildRemoved:Connect(function(obj)
+    trackedProjectiles[obj] = nil
+end)
+table.insert(AllConnections, projectileRemoved)
+
+local orbit_angle = 0
+local hbConn = RunService.Heartbeat:Connect(function()
+    if config.slingRage then
+        pcall(function()
+            for _, p in pairs(Players:GetPlayers()) do
+                if p ~= localplayer and p.Character then
+                    local h = p.Character:FindFirstChild("HumanoidRootPart")
+                    if h then 
+                        h.CFrame = voidTargetCFrame 
+                        h.AssemblyLinearVelocity = Vector3.zero 
+                        h.AssemblyAngularVelocity = Vector3.zero 
+                    end
+                end 
+            end
+            for _, o in pairs(workspace:GetChildren()) do
+                if o.Name == "CoreProjectile" and o:IsA("BasePart") then
+                    o.CFrame = voidTargetCFrame 
+                    o.AssemblyLinearVelocity = Vector3.zero 
+                end 
+            end
+            for p in pairs(trackedProjectiles) do
+                if p and p.Parent then 
+                    p.CFrame = voidTargetCFrame 
+                    p.AssemblyLinearVelocity = Vector3.zero
+                else 
+                    trackedProjectiles[p] = nil 
+                end 
+            end
+        end)
+    end
+
+    if not hrp then return end
+    if config.safeZoneEnabled then
+        if hrp.Position.Y > config.safeZoneY then safeZoneSavedPos = hrp.Position
+        elseif safeZoneSavedPos then hrp.CFrame = CFrame.new(safeZoneSavedPos) end
+    end
+    if config.AntiEnemy then
+        local enemy = getgenv().getClosestHRP()
+        if enemy and (hrp.Position - enemy.Position).Magnitude < 20 then 
+            hrp.CFrame = hrp.CFrame + hrp.CFrame.LookVector * -60 + Vector3.new(0, 30, 0) 
+        end
+    end
+    if config.orbit then
+        local enemy = getgenv().getClosestHRP()
+        if enemy then 
+            orbit_angle = orbit_angle + 0.18 
+            hrp.CFrame = CFrame.new(enemy.Position + Vector3.new(math.cos(orbit_angle) * 6, 4, math.sin(orbit_angle) * 6), enemy.Position) 
+        end
+    end
+    
+    if config.vh_e then 
+        hrp.CFrame = CFrame.new(hrp.Position.X + 2e15, 999999, hrp.Position.Z + 2e15) 
+    end
+    
+    if config.antiAimEnabled then hrp.CFrame = hrp.CFrame * CFrame.Angles(math.rad(config.pitchAngle), math.rad(config.yawAngle), 0) end
+    if config.spinEnabled then hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(math.random(-180,180)), 0) hrp.AssemblyLinearVelocity = Vector3.new(math.random(-200,200),250,math.random(-200,200))*45 end
+end)
+table.insert(AllConnections, hbConn)
+
+local stConn = RunService.Stepped:Connect(function()
+    if config.nc and character then for _, p in ipairs(character:GetDescendants()) do if p:IsA("BasePart") then p.CanCollide = false end end end
+end)
+table.insert(AllConnections, stConn)
+
+getgenv().safeTeleport = function(pos)
+    if not hrp then return end
+    local x, y, z = pos.X, pos.Y, pos.Z
+    y = math.clamp(y, SAFE_FLOOR, hrp.Position.Y + 800)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character}
+    local hit = workspace:Raycast(Vector3.new(x, y + 60, z), Vector3.new(0, -220, 0), params)
+    if hit then y = math.max(hit.Position.Y + 3, SAFE_FLOOR) end
+    hrp.CFrame = CFrame.new(x, y, z)
+end
+
+getgenv().getClosestHRP = function()
+    if not hrp then return nil end
+    local closest, minD = nil, math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= localplayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            local sameTeam = (localplayer.Team ~= nil and plr.Team ~= nil and localplayer.Team == plr.Team)
+            if not sameTeam then
+                local d = (hrp.Position - plr.Character.HumanoidRootPart.Position).Magnitude
+                if d < minD then minD = d closest = plr.Character.HumanoidRootPart end
+            end
+        end
+    end
+    return closest
+end
+
+getgenv().evasionConnection = nil
+getgenv().blinkConnection = nil
+getgenv().ghostConnection = nil
+getgenv().teleportConnection = nil
+local blinkAnchor, safeZoneSavedPos, homePosition = nil, nil, nil
+local t0 = tick()
+local s1, s2, s3 = math.random(1000, 9999), math.random(1000, 9999), math.random(1000, 9999)
+
+getgenv().startEvasion = function()
+    if evasionConnection then evasionConnection:Disconnect() end
+    evasionConnection = RunService.Heartbeat:Connect(function()
+        if not config.evasionEnabled or not hrp then return end
+        local t = tick() - t0
+        local i = config.evasionIntensity
+        local r1, r2, r3 = config.currentDistance*0.18*i, config.currentDistance*0.35*i, config.currentDistance*0.55*i
+        local oX = math.cos(t*18.7)*r1 + math.cos(t*7.3+s1)*r2 + math.cos(t*2.1+s2)*r3
+        local oZ = math.sin(t*18.7)*r1 + math.sin(t*7.3+s1)*r2 + math.sin(t*2.1+s2)*r3
+        local oY = math.sin(t*11.3+s3)*config.currentDistance*0.12*i + math.sin(t*5.7)*config.currentDistance*0.08*i
+        local jX, jY, jZ = math.noise(t*8,s1,0)*40*i, math.noise(0,t*8,s2)*20*i, math.noise(0,0,t*8+s3)*40*i
+        safeTeleport(hrp.Position + Vector3.new(oX+jX, oY+jY, oZ+jZ))
+    end)
+    table.insert(AllConnections, evasionConnection)
+end
+
+getgenv().startBlink = function()
+    if blinkConnection then blinkConnection:Disconnect() end
+    if hrp then blinkAnchor = hrp.Position end
+    local lastSnap, anchorT = 0, 0
+    blinkConnection = RunService.Heartbeat:Connect(function(dt)
+        if not config.blinkEnabled or not hrp then return end
+        anchorT = anchorT + dt
+        blinkAnchor = (blinkAnchor or hrp.Position) + Vector3.new(math.sin(anchorT*1.3+s1)*12, math.sin(anchorT*2.1)*3, math.cos(anchorT*1.7+s1)*12)*dt
+        if (tick() - lastSnap) >= (1 / config.blinkRate) then
+            lastSnap = tick()
+            local angle, dist = math.random()*math.pi*2, math.random()*config.blinkRadius
+            safeTeleport(Vector3.new(blinkAnchor.X + math.cos(angle)*dist, blinkAnchor.Y + (math.random()-0.5)*config.blinkRadius*0.3, blinkAnchor.Z + math.sin(angle)*dist))
+        end
+    end)
+    table.insert(AllConnections, blinkConnection)
+end
+
+getgenv().startGhost = function()
+    if ghostConnection then ghostConnection:Disconnect() end
+    local flip = false
+    ghostConnection = RunService.Heartbeat:Connect(function()
+        if not config.ghostEnabled or not hrp then return end
+        flip = not flip
+        if flip then
+            local angle = (tick() - t0) * 4.3 + s1
+            safeTeleport(Vector3.new(hrp.Position.X + math.cos(angle)*config.ghostDistance, hrp.Position.Y, hrp.Position.Z + math.sin(angle)*config.ghostDistance))
+        end
+    end)
+    table.insert(AllConnections, ghostConnection)
+end
+
+getgenv().startTeleport = function()
+    if teleportConnection then teleportConnection:Disconnect() end
+    local lastTeleport, phase = 0, 0
+    teleportConnection = RunService.Heartbeat:Connect(function(dt)
+        if not (config.running or config.closestEnabled) or not hrp then return end
+        if config.closestEnabled then
+            local enemy = getClosestHRP()
+            if enemy then
+                local offset = Vector3.new(0,0,0)
+                if config.enemyPositionMode == "above" then offset = Vector3.new(0,config.enemyTeleportDistance,0)
+                elseif config.enemyPositionMode == "behind" then offset = -enemy.CFrame.LookVector*config.enemyTeleportDistance
+                elseif config.enemyPositionMode == "under" then offset = Vector3.new(0,-config.enemyTeleportDistance,0)
+                elseif config.enemyPositionMode == "infront" then offset = enemy.CFrame.LookVector*config.enemyTeleportDistance end
+                local tp = enemy.Position + offset
+                if tp.Y >= -20 then safeTeleport(tp) end
+            end
+        elseif (tick() - lastTeleport) >= config.teleportInterval then
+            lastTeleport = tick() phase = phase + dt * 28
+            local r1, r2, r3 = config.currentDistance*(0.60+0.40*math.sin(phase*2.3)), config.currentDistance*(0.25+0.15*math.sin(phase*5.7)), config.currentDistance*(0.10+0.10*math.sin(phase*11.3))
+            local oX, oZ, oY = math.cos(phase*7.1)*r1+math.cos(phase*13.4)*r2+math.cos(phase*21.9)*r3, math.sin(phase*7.1)*r1+math.sin(phase*13.4)*r2+math.sin(phase*21.9)*r3, math.sin(phase*9)*r1*0.4+math.sin(phase*17)*r2*0.3
+            local js = config.jitterStrength
+            local jX, jY, jZ = math.noise(phase*6,0,0)*js*3+(math.random()-0.5)*js*2.5, math.noise(0,phase*6,0)*js*1.5+(math.random()-0.5)*js*1.2, math.noise(0,0,phase*6)*js*3+(math.random()-0.5)*js*2.5
+            safeTeleport(hrp.Position + Vector3.new(oX+jX, oY+jY, oZ+jZ))
+        end
+    end)
+    table.insert(AllConnections, teleportConnection)
+end
+task.spawn(function()
+    while getgenv().meoww_loaded do
+        task.wait(0.1)
+        if not hrp then continue end
+        if config.auto_pickup then
+            for _, obj in ipairs(workspace:GetChildren()) do if obj.Name == "_drop" and obj:FindFirstChild("TouchInterest") then firetouchinterest(hrp, obj, 0) firetouchinterest(hrp, obj, 1) end end
+        end
+        if config.autocollectEnabled then
+            local bp, bd = nil, math.huge
+            for _, o in ipairs(workspace:GetDescendants()) do
+                if o.Name:lower():find("heal") or o.Name:lower():find("medkit") or o.Name:lower():find("bandage") then
+                    local p = o:IsA("Model") and (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart")) or (o:IsA("BasePart") and o or nil)
+                    if p and (p.Position - hrp.Position).Magnitude <= config.autocollectRadius then bp = p.Position break end
+                end
+            end
+            if bp then safeTeleport(bp) end
+        end
+        if config.returnHomeEnabled and homePosition and (hrp.Position - homePosition).Magnitude > 50 then safeTeleport(homePosition) end
+    end
+end)
+
+getgenv().CFG = {
+    MainColor = Color3.fromRGB(14, 14, 14), SecondaryColor = Color3.fromRGB(26, 26, 26),
+    AccentColor = Color3.fromRGB(189, 172, 255), TextColor = Color3.fromRGB(200, 200, 200),
+    TextDark = Color3.fromRGB(120, 120, 120), StrokeColor = Color3.fromRGB(40, 40, 40),
+    Font = Enum.Font.Code, BaseSize = Vector2.new(620, 450)
+}
+
+getgenv().Create = function(class, props, children)
+    local inst = Instance.new(class)
+    for i, v in pairs(props or {}) do inst[i] = v end
+    for _, child in pairs(children or {}) do child.Parent = inst end
+    return inst
+end
+
+local ScreenGui = Create("ScreenGui", {Name = "meowwcl premium lua", Parent = (gethui and gethui()) or game:GetService("CoreGui"), ZIndexBehavior = Enum.ZIndexBehavior.Sibling, ResetOnSpawn = false})
+
+local MainFrame = Create("Frame", {
+    Parent = ScreenGui, Size = UDim2.fromOffset(CFG.BaseSize.X, CFG.BaseSize.Y), Position = UDim2.new(0.5, -310, 0.5, -225),
+    BackgroundColor3 = CFG.MainColor, BorderSizePixel = 0
+}, {Create("UIStroke", {Color = CFG.StrokeColor}), Create("UICorner", {CornerRadius = UDim.new(0, 3)})})
+
+local Sidebar = Create("Frame", {
+    Parent = MainFrame, Size = UDim2.new(0, 95, 1, 0), BackgroundColor3 = Color3.fromRGB(18, 18, 18), BorderSizePixel = 0
+}, {Create("UIListLayout", {Padding = UDim.new(0, 6), HorizontalAlignment = "Center", VerticalAlignment = "Top"}), Create("UIPadding", {PaddingTop = UDim.new(0, 15)})})
+
+local Content = Create("Frame", {Parent = MainFrame, Size = UDim2.new(1, -95, 1, 0), Position = UDim2.new(0, 95, 0, 0), BackgroundTransparency = 1})
+
+local MenuButton = Create("TextButton", {
+    Parent = ScreenGui, Size = UDim2.fromOffset(42, 42), Position = UDim2.new(0, 10, 0.5, -21),
+    BackgroundColor3 = Color3.fromRGB(20, 20, 25), Text = "M", TextColor3 = CFG.AccentColor,
+    Font = CFG.Font, TextSize = 18, AutoButtonColor = false
+}, {Create("UICorner", {CornerRadius = UDim.new(1, 0)}), Create("UIStroke", {Color = CFG.StrokeColor, Thickness = 1.5})})
+
+MenuButton.MouseButton1Click:Connect(function() MainFrame.Visible = not MainFrame.Visible end)
+
+getgenv().Library = {}
+function Library:Tab(name)
+    local TabBtn = Create("TextButton", {
+        Parent = Sidebar, Size = UDim2.new(0, 85, 0, 32), BackgroundColor3 = Color3.fromRGB(24, 24, 24),
+        TextColor3 = CFG.TextDark, Text = tostring(name), Font = CFG.Font, TextSize = 13, AutoButtonColor = false
+    }, {Create("UICorner", {CornerRadius = UDim.new(0, 4)}), Create("UIStroke", {Color = CFG.StrokeColor, Thickness = 1})})
+
+    local Page = Create("ScrollingFrame", {Parent = Content, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = false, ScrollBarThickness = 2, AutomaticCanvasSize = "Y"}, {Create("UIListLayout", {Padding = UDim.new(0, 10), HorizontalAlignment = "Center"}), Create("UIPadding", {PaddingTop = UDim.new(0, 10), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10)})})
+
+    TabBtn.MouseButton1Click:Connect(function()
+        for _, v in pairs(Content:GetChildren()) do if v:IsA("ScrollingFrame") then v.Visible = false end end
+        for _, v in pairs(Sidebar:GetChildren()) do if v:IsA("TextButton") then v.TextColor3 = CFG.TextDark v.BackgroundColor3 = Color3.fromRGB(24, 24, 24) end end
+        Page.Visible = true
+        TabBtn.TextColor3 = CFG.AccentColor
+        TabBtn.BackgroundColor3 = Color3.fromRGB(30, 28, 38)
+    end)
+
+    if #Content:GetChildren() == 1 then
+        Page.Visible = true
+        TabBtn.TextColor3 = CFG.AccentColor
+        TabBtn.BackgroundColor3 = Color3.fromRGB(30, 28, 38)
+    end
+
+    local GroupFuncs = {}
+    function GroupFuncs:Group(title)
+        local GroupBox = Create("Frame", {Parent = Page, Size = UDim2.new(1, -10, 0, 0), AutomaticSize = "Y", BackgroundColor3 = Color3.fromRGB(16, 16, 16)}, 
+        {
+            Create("UIStroke", {Color = CFG.StrokeColor}), Create("UICorner", {CornerRadius = UDim.new(0, 3)}),
+            Create("TextLabel", {Text = " " .. title:upper(), Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, TextColor3 = CFG.AccentColor, Font = CFG.Font, TextSize = 12, TextXAlignment = "Left"}),
+            Create("Frame", {Name = "Container", Position = UDim2.new(0, 6, 0, 24), Size = UDim2.new(1, -12, 0, 0), AutomaticSize = "Y", BackgroundTransparency = 1}, {Create("UIListLayout", {Padding = UDim.new(0, 6)})}),
+            Create("UIPadding", {PaddingBottom = UDim.new(0, 8)})
+        })
+        local Container = GroupBox.Container
+
+        local ItemFuncs = {}
+        function ItemFuncs:Toggle(label, note, cb)
+            local enabled = false
+            local TglBtn = Create("TextButton", {Parent = Container, Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Color3.fromRGB(22, 22, 22), Text = "", AutoButtonColor = false}, 
+            {
+                Create("UICorner", {CornerRadius = UDim.new(0, 3)}), Create("UIStroke", {Color = CFG.StrokeColor}),
+                Create("TextLabel", {Text = " " .. label, Size = UDim2.new(0.7, 0, 1, 0), BackgroundTransparency = 1, TextColor3 = CFG.TextColor, Font = CFG.Font, TextSize = 13, TextXAlignment = "Left"}),
+                Create("Frame", {Name = "Status", Position = UDim2.new(1, -22, 0.5, -8), Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.fromRGB(30, 30, 30)}, {Create("UICorner", {CornerRadius = UDim.new(0, 2)}), Create("UIStroke", {Color = CFG.StrokeColor})})
+            })
+            TglBtn.MouseButton1Click:Connect(function()
+                enabled = not enabled
+                TglBtn.Status.BackgroundColor3 = enabled and CFG.AccentColor or Color3.fromRGB(30, 30, 30)
+                showNotification(label, enabled and note or "Disabled.")
+                cb(enabled)
+            end)
+        end
+
+        function ItemFuncs:Slider(label, min, max, def, cb)
+            local SliderFrame = Create("Frame", {Parent = Container, Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1}, {
+                Create("TextLabel", {Text = " " .. label, Size = UDim2.new(0.6, 0, 0, 16), BackgroundTransparency = 1, TextColor3 = CFG.TextColor, Font = CFG.Font, TextSize = 12, TextXAlignment = "Left"}),
+                Create("TextLabel", {Name = "Val", Text = tostring(def) .. " ", Size = UDim2.new(0.4, 0, 0, 16), Position = UDim2.new(0.6, 0, 0, 0), BackgroundTransparency = 1, TextColor3 = CFG.AccentColor, Font = CFG.Font, TextSize = 12, TextXAlignment = "Right"}),
+                Create("TextButton", {Name = "Bar", Position = UDim2.new(0, 4, 0, 20), Size = UDim2.new(1, -8, 0, 10), BackgroundColor3 = Color3.fromRGB(24, 24, 24), Text = ""}, {
+                    Create("UICorner", {CornerRadius = UDim.new(0, 2)}),
+                    Create("Frame", {Name = "Fill", Size = UDim2.new((def-min)/(max-min), 0, 1, 0), BackgroundColor3 = CFG.AccentColor}, {Create("UICorner", {CornerRadius = UDim.new(0, 2)})})
+                })
+            })
+            local Bar = SliderFrame.Bar
+            local function update(input)
+                local pct = math.clamp((input.Position.X - Bar.AbsolutePosition.X) / Bar.AbsoluteSize.X, 0, 1)
+                Bar.Fill.Size = UDim2.new(pct, 0, 1, 0)
+                local val = math.floor(min + (max - min) * pct)
+                SliderFrame.Val.Text = tostring(val) .. " "
+                cb(val)
+            end
+            local sliding = false
+            Bar.InputBegan:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then sliding = true update(input) end end)
+            Bar.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then sliding = false end end)
+            UserInputService.InputChanged:Connect(function(input) if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then update(input) end end)
+        end
+
+        function ItemFuncs:Dropdown(label, list, cb)
+            local DropFrame = Create("Frame", {Parent = Container, Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1}, {
+                Create("TextLabel", {Text = " " .. label, Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, TextColor3 = CFG.TextColor, Font = CFG.Font, TextSize = 12, TextXAlignment = "Left"}),
+                Create("TextButton", {Name = "Trigger", Position = UDim2.new(0, 0, 0, 18), Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = Color3.fromRGB(22, 22, 22), Text = " " .. tostring(list[1]), Font = CFG.Font, TextSize = 13, TextColor3 = CFG.TextColor, TextXAlignment = "Left"}, {
+                    Create("UICorner", {CornerRadius = UDim.new(0, 3)}), Create("UIStroke", {Color = CFG.StrokeColor})
+                })
+            })
+            local open = false
+            local ItemListFrame = Create("Frame", {Parent = Page, Size = UDim2.new(1, -10, 0, #list * 24), BackgroundColor3 = Color3.fromRGB(20, 20, 20), Visible = false, ZIndex = 10}, {Create("UIStroke", {Color = CFG.StrokeColor}), Create("UIListLayout", {})})
+            for _, item in ipairs(list) do
+                local btn = Create("TextButton", {Parent = ItemListFrame, Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, Text = " " .. tostring(item), Font = CFG.Font, TextSize = 12, TextColor3 = CFG.TextColor, TextXAlignment = "Left"})
+                btn.MouseButton1Click:Connect(function()
+                    DropFrame.Trigger.Text = " " .. tostring(item)
+                    ItemListFrame.Visible = false
+                    open = false
+                    cb(item)
+                end)
+            end
+            DropFrame.Trigger.MouseButton1Click:Connect(function()
+                open = not open
+                ItemListFrame.Visible = open
+                ItemListFrame.Position = UDim2.new(0, DropFrame.Trigger.AbsolutePosition.X - Page.AbsolutePosition.X + 5, 0, DropFrame.Trigger.AbsolutePosition.Y - Page.AbsolutePosition.Y + 26)
+            end)
+        end
+
+        function ItemFuncs:Button(label, cb)
+            local Btn = Create("TextButton", {Parent = Container, Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Color3.fromRGB(28, 26, 36), Text = label, Font = CFG.Font, TextSize = 13, TextColor3 = CFG.AccentColor}, {
+                Create("UICorner", {CornerRadius = UDim.new(0, 3)}), Create("UIStroke", {Color = CFG.StrokeColor})
+            })
+            Btn.MouseButton1Click:Connect(cb)
+        end
+
+        return ItemFuncs
+    end
+    return GroupFuncs
+end
+
+local MainTab = Library:Tab("Main")
+local CombatTab = Library:Tab("Combat")
+local UtilsTab = Library:Tab("Utilities")
+local SettingsTab = Library:Tab("Settings")
+
+local MoveGroup = MainTab:Group("Main Move")
+MoveGroup:Toggle("Main Move", "Teleports inside selected radiuses.", function(v) config.running = v if v then startTeleport() else if teleportConnection then teleportConnection:Disconnect() end end end)
+MoveGroup:Toggle("Target Closest", "Focuses teleports onto the nearest target.", function(v) config.closestEnabled = v end)
+MoveGroup:Dropdown("Position Mode", {"behind", "above", "under", "infront"}, function(v) config.enemyPositionMode = v end)
+MoveGroup:Slider("Target Distance", 1, 50, 10, function(v) config.enemyTeleportDistance = v end)
+MoveGroup:Slider("Move Delay", 5, 200, 35, function(v) config.teleportInterval = v / 1000 end)
+MoveGroup:Slider("Move Radius", 1, 200, 500, function(v) config.currentDistance = v end)
+MoveGroup:Slider("Jitter Strength", 0, 50, 14, function(v) config.jitterStrength = v end)
+
+local CombatGroup = CombatTab:Group("Combat Filters")
+CombatGroup:Toggle("Anti Reload", "Overwrites items to remove structural reload delay.", function(v)
+    config.antiReload = v
+    if v then
+        task.spawn(function()
+            local success, ItemLibrary = pcall(function() return require(ReplicatedStorage.Modules.ItemLibrary) end)
+            if success and ItemLibrary then
+                local Items = rawget(ItemLibrary, "Items")
+                if Items then
+                    local WhitelistedItems = {"bow", "daggers", "slingshot"}
+                    for _, Item in pairs(Items) do
+                        local Name = Item.Name and Item.Name:lower()
+                        if Name and table.find(WhitelistedItems, Name) and Item["ReloadLength"] then
+                            rawset(Item, "ReloadLength", (Name == "daggers" and 0.09 or 0))
+                        end
+                    end
+                end
+            end
+        end)
+    end
+end)
+CombatGroup:Toggle("Sling Rage", "Sends active projectiles out of bounds.", function(v) config.slingRage = v end)
+CombatGroup:Toggle("Dagger Bypass", "Disables incoming projectile registration vectors.", function(v) config.ProjectileBypass = v end)
+CombatGroup:Toggle("Anti Close", "Pushes close targets away from you.", function(v) config.AntiEnemy = v end)
+CombatGroup:Toggle("Orbit Mode", "Circles around the nearest player.", function(v) config.orbit = v end)
+CombatGroup:Toggle("Anti Aim", "Alters structural orientation angles.", function(v) config.antiAimEnabled = v end)
+CombatGroup:Slider("Pitch Shift", -180, 180, 0, function(v) config.pitchAngle = v end)
+CombatGroup:Slider("Yaw Shift", -180, 180, 0, function(v) config.yawAngle = v end)
+CombatGroup:Toggle("Spin Bypass", "Spins physical coordinates rapidly.", function(v) config.spinEnabled = v end)
+
+local RiotGroup = CombatTab:Group("Riot Abuser")
+RiotGroup:Toggle("Riot Abuser", "Toggles physics orientation displacement tracking.", function(v)
+    if v then startRiot() else stopRiot() end
+end)
+
+local EvasionGroup = UtilsTab:Group("Evasion Controls")
+EvasionGroup:Toggle("Evasion Path", "Dodges in custom structural patterns.", function(v) config.evasionEnabled = v if v then startEvasion() else if evasionConnection then evasionConnection:Disconnect() end end end)
+EvasionGroup:Slider("Evasion Power", 1, 10, 3, function(v) config.evasionIntensity = v end)
+
+local BlinkGroup = UtilsTab:Group("Blink Matrix")
+BlinkGroup:Toggle("Blink Field", "Snaps your coordinate frames rapidly.", function(v) config.blinkEnabled = v if v then startBlink() else if blinkConnection then blinkConnection:Disconnect() end end end)
+BlinkGroup:Slider("Blink Range", 10, 300, 80, function(v) config.blinkRadius = v end)
+BlinkGroup:Slider("Blink Speed", 10, 120, 60, function(v) config.blinkRate = v end)
+
+local GhostGroup = UtilsTab:Group("Ghost Profile")
+GhostGroup:Toggle("Ghost Mode", "Creates fake replicate tracking data offsets.", function(v) config.ghostEnabled = v if v then startGhost() else if ghostConnection then ghostConnection:Disconnect() end end end)
+GhostGroup:Slider("Ghost Gap", 20, 500, 150, function(v) config.ghostDistance = v end)
+
+local VoidGroup = UtilsTab:Group("Void Profile")
+VoidGroup:Toggle("Void Spam", "Displaces character to distant coordinates.", function(v) config.voidSpam = v if v then startVoidSpam() else stopVoidSpam() end end)
+VoidGroup:Toggle("Void Hide", "Hides character far out of bounds.", function(v) if v then startVoidHide() else stopVoidHide() end end)
+
+local SetGroup = SettingsTab:Group("Config Profiles")
+SetGroup:Button("Save Config", function()
+    local success, str = pcall(function() return HttpService:JSONEncode(config) end)
+    if success then writefile("meoww_config.json", str) showNotification("System", "Saved config file.") end
+end)
+SetGroup:Button("Load Config", function()
+    if isfile("meoww_config.json") then
+        local success, d = pcall(function() return HttpService:JSONDecode(readfile("meoww_config.json")) end)
+        if success and d then for k,v in pairs(d) do config[k] = v end showNotification("System", "Loaded config file.") end
+    else showNotification("Error", "No config located.") end
+end)
+
+local BreakGroup = SettingsTab:Group("Unload Script")
+BreakGroup:Button("Unload Script", function()
+    getgenv().meoww_loaded = false
+    stopRiot()
+    stopVoidSpam()
+    stopVoidHide()
+    ScreenGui:Destroy() NotifyGui:Destroy()
+    for _, conn in ipairs(AllConnections) do pcall(function() conn:Disconnect() end) end
+    if oldFireServer then hookfunction(Instance.new("RemoteEvent").FireServer, oldFireServer) end
+end)
+
+local DraggingMatrix = false
+local DragInputSource, DragInitialPosition
+MainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        DraggingMatrix = true DragInputSource = input.Position DragInitialPosition = MainFrame.Position
+    end
+end)
+MainFrame.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then DraggingMatrix = false end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if DraggingMatrix and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - DragInputSource
+        MainFrame.Position = UDim2.new(DragInitialPosition.X.Scale, DragInitialPosition.X.Offset + delta.X, DragInitialPosition.Y.Scale, DragInitialPosition.Y.Offset + delta.Y)
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.Insert then MainFrame.Visible = not MainFrame.Visible end
+    if input.KeyCode == Enum.KeyCode.T then config.running = not config.running if config.running then startTeleport() else if teleportConnection then teleportConnection:Disconnect() end end end
+    if input.KeyCode == Enum.KeyCode.E then config.evasionEnabled = not config.evasionEnabled if config.evasionEnabled then startEvasion() else if evasionConnection then evasionConnection:Disconnect() end end end
+    if input.KeyCode == Enum.KeyCode.B then config.blinkEnabled = not config.blinkEnabled if config.blinkEnabled then startBlink() else if blinkConnection then blinkConnection:Disconnect() end end end
+    if input.KeyCode == Enum.KeyCode.R then if riotRunning then stopRiot() else startRiot() end end
+    if input.KeyCode == Enum.KeyCode.V then 
+        if config.vh_e then stopVoidHide() else startVoidHide() end 
+    end
+end)
